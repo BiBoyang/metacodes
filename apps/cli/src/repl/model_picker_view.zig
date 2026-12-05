@@ -795,7 +795,7 @@ fn writeWindow(w: *std.Io.Writer, limits: @FieldType(picker_mod.OfferSummary, "l
 }
 
 /// Tokens as a window is read: `200K`, `1M` (1,048,576 too), `1.1M`.
-fn compactTokens(buf: []u8, tokens: u64) []const u8 {
+pub fn compactTokens(buf: []u8, tokens: u64) []const u8 {
     if (tokens >= 1_000_000) {
         const tenths = (tokens + 50_000) / 100_000;
         if (tenths % 10 == 0) return std.fmt.bufPrint(buf, "{d}M", .{tenths / 10}) catch "?";

@@ -17,6 +17,7 @@ const ansi = @import("tui/ansi.zig");
 const Theme = @import("tui/theme.zig").Theme;
 const kernel_auth = @import("../kernel_auth.zig");
 const sign_in = @import("sign_in.zig");
+const model_picker_view = @import("model_picker_view.zig");
 const terminal_prompt = @import("../app/terminal_prompt.zig");
 
 const Pane = pane_mod.Pane;
@@ -1845,12 +1846,13 @@ pub const MetaskSignInDialog = struct {
         const last = @min(count, first + rows);
         if (first > 0) try p.dim("  ↑ more");
         var detail_buf: [96]u8 = undefined;
+        var window_buf: [16]u8 = undefined;
         for (first..last) |i| {
             switch (self.stage) {
                 .choose_model => {
                     const entry = self.models[i];
                     const detail = if (entry.max_input_tokens) |window|
-                        std.fmt.bufPrint(&detail_buf, "context {d}", .{window}) catch ""
+                        std.fmt.bufPrint(&detail_buf, "{s} context", .{model_picker_view.compactTokens(&window_buf, window)}) catch ""
                     else
                         "";
                     try p.option(i + 1, i == self.sel, entry.id, detail);
@@ -2728,6 +2730,34 @@ test "metask sign-in: a model the gateway only switches on and off offers off an
     try testing.expectEqual(MetaskSignInDialog.Outcome.chosen, dialog.outcome);
     try testing.expectEqualStrings("glm-5-air", dialog.chosenModel().?);
     try testing.expectEqual(sign_in.Effort.none, dialog.effort.?);
+}
+
+test "metask sign-in: each model in the list names its context window the way the model picker does" {
+    var dialog = MetaskSignInDialog.init(testing.allocator);
+    defer dialog.deinit();
+    const models = [_]sign_in.Model{
+        .{ .id = "claude-opus-5-5", .max_input_tokens = 1_000_000 },
+        .{ .id = "gemini-4-neon", .max_input_tokens = 1_048_576 },
+        .{ .id = "qwen3.8-max", .max_input_tokens = 983_616 },
+        .{ .id = "GLM-5.3-Flash-Nice", .max_input_tokens = 204_798 },
+        .{ .id = "no-window" },
+    };
+    dialog.models = &models;
+    dialog.stage = .choose_model;
+    const plain = try renderPlain(&dialog, 120);
+    defer testing.allocator.free(plain);
+    for ([_][]const u8{
+        "1. claude-opus-5-5 · 1M context",
+        "2. gemini-4-neon · 1M context",
+        "3. qwen3.8-max · 984K context",
+        "4. GLM-5.3-Flash-Nice · 205K context",
+    }) |expected| {
+        try testing.expect(std.mem.indexOf(u8, plain, expected) != null);
+    }
+    try testing.expect(std.mem.indexOf(u8, plain, "5. no-window") != null);
+    try testing.expect(std.mem.indexOf(u8, plain, "5. no-window ·") == null);
+    try testing.expect(std.mem.indexOf(u8, plain, "1000000") == null);
+    try testing.expect(std.mem.indexOf(u8, plain, "983616") == null);
 }
 
 test "metask signed in: the step names the model and level and keeps the sign-in on Enter, Esc and Ctrl+C" {

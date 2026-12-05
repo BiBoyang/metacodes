@@ -581,7 +581,9 @@ status, compatibility boundaries, and entry points are defined by
   gateway's model list on this machine, as `/login` already did, and a start
   whose stored login model that list shows as served only on Chat Completions
   runs on that route instead of sending it to `/v1/messages`. The AgentCore
-  `models` list and `complete_login` follow the same rule.
+  `models` list and `complete_login` follow the same rule. The `/login` list
+  also writes each model's context window as `/model` does (`1M`, `984K`)
+  instead of the raw token count.
 
 - **The SessionHost cron ordering tests no longer depend on thread timing.**
   The #445 and #493 tests check that a due cron prompt waits for work queued
