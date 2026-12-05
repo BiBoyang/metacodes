@@ -357,19 +357,14 @@ pub const Host = struct {
     const METASK_CHAT_ONLY = [_]profile_mod.Protocol{.openai_chat};
 
     fn metaskProtocols(model: metask_catalog.Model, wires: MetaskWires) ?[]const profile_mod.Protocol {
-        const messages = model.messages != .unsupported;
+        const served = metask_catalog.servedWires(model);
         if (wires == .messages) {
-            if (!messages) return null;
+            if (!served.messages) return null;
             return &.{};
         }
-        const chat = switch (model.chat_completions) {
-            .supported => true,
-            .unsupported => false,
-            .unknown => messages,
-        };
-        if (messages and chat) return &.{};
-        if (messages) return &METASK_MESSAGES_ONLY;
-        if (chat) return &METASK_CHAT_ONLY;
+        if (served.messages and served.chat) return &.{};
+        if (served.messages) return &METASK_MESSAGES_ONLY;
+        if (served.chat) return &METASK_CHAT_ONLY;
         return null;
     }
 

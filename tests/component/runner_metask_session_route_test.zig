@@ -26,6 +26,13 @@ const OPENAI_SSE =
     "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n" ++
     "data: [DONE]\n\n";
 const GATEWAY_MODELS = "{\"object\":\"list\",\"data\":[{\"id\":\"glm-5\",\"max_input_tokens\":200000,\"max_tokens\":32000},{\"id\":\"glm-5-air\",\"max_input_tokens\":128000,\"max_tokens\":16000}]}";
+const GATEWAY_MIXED_MODELS =
+    \\{"object":"list","data":[
+    \\ {"id":"glm-5","max_input_tokens":200000,"max_tokens":32000,"capabilities":{"endpoints":{"messages":{"supported":true},"chat_completions":{"supported":true}}}},
+    \\ {"id":"qwen-chat","max_input_tokens":128000,"max_tokens":16000,"capabilities":{"endpoints":{"messages":{"supported":false},"chat_completions":{"supported":true}}}},
+    \\ {"id":"img-1","capabilities":{"endpoints":{"messages":{"supported":false},"images_generations":{"supported":true}}}}
+    \\]}
+;
 
 const EnvGuard = struct {
     name: [*:0]const u8,
@@ -374,6 +381,83 @@ test "runner /login: an unbound session takes the stored Metask sign-in at once,
     const picked = gateway.lastRequest() orelse return error.NoRequestCaptured;
     try testing.expectEqualStrings("Bearer " ++ SESSION_TOKEN, headerValue(picked, "authorization") orelse "");
     try testing.expectEqualStrings("\"glm-5-air\"", picked.jsonField("model") orelse "");
+}
+
+test "runner /login: a model the gateway serves only on Chat Completions is bound on that route, its turns carry the session's token there" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const a = case.arena();
+    var gateway = try harness.MockServer.startCassette(&.{OPENAI_SSE}, 0);
+    defer gateway.stop();
+    var io_runtime = @import("platform").signal.threadedIo(testing.allocator, .{});
+    defer io_runtime.deinit();
+
+    var config = try parseArgs(a, &.{"metacodes"});
+    config.state_root = case.state;
+    const app = try App.initWithOptions(testing.allocator, io_runtime.io(), config, "", .{ .route_state = .{ .unbound = .nothing_configured } });
+    defer app.deinit();
+
+    const origin = try originOf(a, gateway);
+    const applied = app.applyMetaskSession(
+        .{ .gateway = origin, .model = "qwen-chat", .effort = .low, .models_json = GATEWAY_MIXED_MODELS },
+        try case.tokenJson(origin, SESSION_TOKEN),
+        null,
+    );
+    try testing.expect(applied.switch_error == null);
+    try testing.expect(applied.storage_error == null);
+    try testing.expect(applied.rollback_error == null);
+    try testing.expect(app.unbound() == null);
+    try testing.expectEqual(@as(usize, 0), gateway.requestCount());
+    const current = (try currentOffer(app)) orelse return error.NoCurrentOffer;
+    try testing.expect(current.provider_id.eqlText("metask"));
+    try testing.expectEqualStrings("openai_chat", current.protocol);
+    try testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s}/v1/chat/completions", .{origin}), current.endpoint_ref);
+
+    try sendOneTurn(app);
+    const captured = gateway.lastRequest() orelse return error.NoRequestCaptured;
+    try testing.expect(std.mem.startsWith(u8, requestLine(captured), "POST /v1/chat/completions "));
+    try testing.expectEqualStrings("Bearer " ++ SESSION_TOKEN, headerValue(captured, "authorization") orelse "");
+    try testing.expectEqualStrings("\"qwen-chat\"", captured.jsonField("model") orelse "");
+}
+
+test "runner /login: a model served on both wires stays on Messages, and a model nothing serves leaves the session unbound" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const a = case.arena();
+    var gateway = try harness.MockServer.startCassette(&.{ANTHROPIC_SSE}, 0);
+    defer gateway.stop();
+    var io_runtime = @import("platform").signal.threadedIo(testing.allocator, .{});
+    defer io_runtime.deinit();
+
+    var config = try parseArgs(a, &.{"metacodes"});
+    config.state_root = case.state;
+    const app = try App.initWithOptions(testing.allocator, io_runtime.io(), config, "", .{ .route_state = .{ .unbound = .nothing_configured } });
+    defer app.deinit();
+
+    const origin = try originOf(a, gateway);
+    const refused = app.applyMetaskSession(
+        .{ .gateway = origin, .model = "img-1", .models_json = GATEWAY_MIXED_MODELS },
+        try case.tokenJson(origin, SESSION_TOKEN),
+        null,
+    );
+    try testing.expectEqual(@as(?anyerror, error.OfferUnavailable), refused.switch_error);
+    try testing.expect(app.unbound() != null);
+    try testing.expect(!case.exists("state/oauth/metask.json"));
+
+    const applied = app.applyMetaskSession(
+        .{ .gateway = origin, .model = "glm-5", .effort = .low, .models_json = GATEWAY_MIXED_MODELS },
+        try case.tokenJson(origin, SESSION_TOKEN),
+        null,
+    );
+    try testing.expect(applied.switch_error == null and applied.storage_error == null);
+    const current = (try currentOffer(app)) orelse return error.NoCurrentOffer;
+    try testing.expectEqualStrings("anthropic_messages", current.protocol);
+    try sendOneTurn(app);
+    const captured = gateway.lastRequest() orelse return error.NoRequestCaptured;
+    try testing.expect(std.mem.startsWith(u8, requestLine(captured), "POST /v1/messages "));
+    try testing.expectEqualStrings("\"glm-5\"", captured.jsonField("model") orelse "");
 }
 
 test "runner /login: a second sign-in's very next request carries its own token to its own gateway" {

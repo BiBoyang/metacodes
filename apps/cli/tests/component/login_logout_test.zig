@@ -59,6 +59,12 @@ const OPENAI_SSE =
     "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\n" ++
     "data: [DONE]\n\n";
 const GATEWAY_MODELS = "{\"object\":\"list\",\"data\":[{\"id\":\"glm-5\",\"max_input_tokens\":200000,\"max_tokens\":32000},{\"id\":\"glm-5-air\",\"max_input_tokens\":128000,\"max_tokens\":16000}]}";
+const GATEWAY_MIXED_MODELS =
+    \\{"object":"list","data":[
+    \\ {"id":"glm-5","max_input_tokens":200000,"max_tokens":32000,"capabilities":{"endpoints":{"messages":{"supported":true},"chat_completions":{"supported":true}}}},
+    \\ {"id":"qwen-chat","max_input_tokens":128000,"max_tokens":16000,"capabilities":{"endpoints":{"messages":{"supported":false},"chat_completions":{"supported":true}}}}
+    \\]}
+;
 /// The access tokens of the Metask sessions `/login` stores (#527).
 const SESSION_TOKEN = "at-metask-session-one";
 const NEW_SESSION_TOKEN = "at-metask-session-two";
@@ -1910,6 +1916,39 @@ test "a plain start with only the Metask session signs in with it, at the gatewa
     try testing.expectEqualStrings("Bearer " ++ SESSION_TOKEN, headerValue(turn, "authorization").?);
     try testing.expectEqualStrings("\"glm-5\"", turn.jsonField("model").?);
     try expectAbsent(out.stderr, SESSION_TOKEN);
+}
+
+test "a plain start whose login chose a model the gateway serves only on Chat Completions runs on that route, and one on both wires stays on Messages" {
+    var case: Case = undefined;
+    try case.init();
+    defer case.deinit();
+    const cli = (try cliPath(&case)) orelse return error.SkipZigTest;
+    try case.enter();
+    const a = case.arena();
+    var gateway = try harness.MockServer.startCassette(&.{ GATEWAY_MIXED_MODELS, OPENAI_SSE, GATEWAY_MIXED_MODELS, ANTHROPIC_SSE }, 0);
+    defer gateway.stop();
+    const origin = try originOf(a, gateway);
+    try case.storeSession(origin, SESSION_TOKEN);
+    cc.app_module.metask_session_list_mod.keepListing(a, case.state, origin, GATEWAY_MIXED_MODELS);
+
+    try case.write("state/auth.json", "{\"selected_model\":\"qwen-chat\",\"reasoning_effort\":\"low\"}");
+    const chat = try runCli(&case, cli, &.{}, &.{ "-p", "hi" });
+    errdefer std.debug.print("exit {d}; stderr:\n{s}\n", .{ chat.exit_code, chat.stderr });
+    try testing.expectEqual(@as(i32, 0), chat.exit_code);
+    const chat_turn = gateway.lastRequest() orelse return error.NoRequestCaptured;
+    try testing.expect(std.mem.startsWith(u8, requestLine(chat_turn), "POST /v1/chat/completions "));
+    try testing.expectEqualStrings("Bearer " ++ SESSION_TOKEN, headerValue(chat_turn, "authorization").?);
+    try testing.expectEqualStrings("\"qwen-chat\"", chat_turn.jsonField("model").?);
+    try expectAbsent(chat.stderr, SESSION_TOKEN);
+
+    try case.write("state/auth.json", "{\"selected_model\":\"glm-5\",\"reasoning_effort\":\"low\"}");
+    const messages = try runCli(&case, cli, &.{}, &.{ "-p", "hi" });
+    errdefer std.debug.print("exit {d}; stderr:\n{s}\n", .{ messages.exit_code, messages.stderr });
+    try testing.expectEqual(@as(i32, 0), messages.exit_code);
+    const messages_turn = gateway.lastRequest() orelse return error.NoRequestCaptured;
+    try testing.expect(std.mem.startsWith(u8, requestLine(messages_turn), "POST /v1/messages "));
+    try testing.expectEqualStrings("\"glm-5\"", messages_turn.jsonField("model").?);
+    try testing.expectEqual(@as(usize, 4), gateway.requestCount());
 }
 
 test "a saved Metask selection falls back to its API key endpoint after refresh rejection" {

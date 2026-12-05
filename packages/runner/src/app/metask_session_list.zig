@@ -25,6 +25,12 @@ pub fn keep(allocator: std.mem.Allocator, state_root: []const u8, models_url: []
     };
 }
 
+pub fn keepListing(allocator: std.mem.Allocator, state_root: []const u8, gateway: []const u8, body: []const u8) void {
+    const models_url = modelsUrl(allocator, gateway) catch return;
+    defer allocator.free(models_url);
+    keep(allocator, state_root, models_url, body);
+}
+
 pub fn kept(allocator: std.mem.Allocator, state_root: []const u8, models_url: []const u8) ?[]u8 {
     return models_cache.load(allocator, state_root, keptKey(models_url), models_url, time.nowUnix(), kept_at_any_age);
 }

@@ -33,6 +33,29 @@ pub const Model = struct {
     thinking_off_or_on: bool = false,
 };
 
+pub const Wires = struct {
+    messages: bool,
+    chat: bool,
+
+    pub fn any(self: Wires) bool {
+        return self.messages or self.chat;
+    }
+
+    pub fn chatOnly(self: Wires) bool {
+        return self.chat and !self.messages;
+    }
+};
+
+pub fn servedWires(model: Model) Wires {
+    const messages = model.messages != .unsupported;
+    const chat = switch (model.chat_completions) {
+        .supported => true,
+        .unsupported => false,
+        .unknown => messages,
+    };
+    return .{ .messages = messages, .chat = chat };
+}
+
 pub const Catalog = struct {
     arena: std.heap.ArenaAllocator,
     models: std.ArrayList(Model),
@@ -281,4 +304,30 @@ test "the www gateway's catalog: a model that names no level but switches thinki
     try std.testing.expect(models[1].thinking_off_or_on);
     for (models[2..6]) |model| try std.testing.expect(!model.thinking_off_or_on);
     try std.testing.expectEqual(@as(usize, 3), models[3].efforts.len);
+}
+
+test "the wires a model is served on: unsaid chat follows messages, unsaid messages counts as served" {
+    const states = [_]offer.Tri{ .supported, .unsupported, .unknown };
+    const expected = [_][3]Wires{
+        .{ .{ .messages = true, .chat = true }, .{ .messages = true, .chat = false }, .{ .messages = true, .chat = true } },
+        .{ .{ .messages = false, .chat = true }, .{ .messages = false, .chat = false }, .{ .messages = false, .chat = false } },
+        .{ .{ .messages = true, .chat = true }, .{ .messages = true, .chat = false }, .{ .messages = true, .chat = true } },
+    };
+    for (states, 0..) |messages, row| {
+        for (states, 0..) |chat, column| {
+            const served = servedWires(.{
+                .id = "m",
+                .display_name = "m",
+                .max_input_tokens = null,
+                .max_tokens = null,
+                .reasoning = .unknown,
+                .vision = .unknown,
+                .messages = messages,
+                .chat_completions = chat,
+            });
+            try std.testing.expectEqual(expected[row][column], served);
+        }
+    }
+    try std.testing.expect(servedWires(.{ .id = "m", .display_name = "m", .max_input_tokens = null, .max_tokens = null, .reasoning = .unknown, .vision = .unknown, .messages = .unsupported, .chat_completions = .supported }).chatOnly());
+    try std.testing.expect(!servedWires(.{ .id = "m", .display_name = "m", .max_input_tokens = null, .max_tokens = null, .reasoning = .unknown, .vision = .unknown, .messages = .unsupported, .chat_completions = .unsupported }).any());
 }

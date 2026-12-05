@@ -1666,7 +1666,8 @@ pub const MetaskSignInDialog = struct {
     failure: [96]u8 = undefined,
     failure_len: usize = 0,
     /// What the sign-in listed once it had its token: the models it can use
-    /// on `/v1/messages`, the gateway, its answer and the account, owned.
+    /// on `/v1/messages` or `/v1/chat/completions`, the gateway, its answer
+    /// and the account, owned.
     listed: std.heap.ArenaAllocator,
     models: []const sign_in.Model = &.{},
     gateway: []const u8 = "",

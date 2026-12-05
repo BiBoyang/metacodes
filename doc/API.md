@@ -356,8 +356,10 @@ account key of a key route; `/login` alone runs the Metask browser sign-in
 `read model:invoke`, on a loopback `/auth/metask/callback`; `--no-browser`
 prints the URL without opening it) on a worker thread, then asks for the
 model and reasoning level in the pane, from the `/v1/models` of the gateway
-the token response names (models that gateway does not serve on
-`/v1/messages` are left out); `Esc` at any step stores and changes nothing.
+the token response names (models that gateway serves on neither
+`/v1/messages` nor `/v1/chat/completions` are left out, and one it serves only
+on `/v1/chat/completions` runs on that route); `Esc` at any step stores and
+changes nothing.
 Once both are chosen it stores the token response as the Metask session
 (`oauth/metask.json`) and the choice in `auth.json`, as `metacodes login`
 does, moves the session onto that gateway with the session's token at once,

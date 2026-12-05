@@ -1122,6 +1122,7 @@ fn finishMetaskSignIn(allocator: std.mem.Allocator, login: kernel_auth.Login, se
         }
         return 1;
     }
+    if (poll.gateway) |gateway| if (poll.models_json) |listing| app_mod.metask_session_list_mod.keepListing(allocator, hostRoot(), gateway, listing);
     const completion = answer.decode(Completion) catch Completion{};
     std.debug.print("{s}{s}{s}. Model {s}, reasoning {s}. Secrets were not printed.\n", .{
         done,

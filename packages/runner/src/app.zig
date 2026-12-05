@@ -2098,6 +2098,8 @@ pub const App = struct {
         const host = try app.providerHost();
         const messages_url = try std.fmt.allocPrint(app.allocator, "{s}/v1/messages", .{gateway});
         defer app.allocator.free(messages_url);
+        const chat_url = try std.fmt.allocPrint(app.allocator, "{s}/v1/chat/completions", .{gateway});
+        defer app.allocator.free(chat_url);
         var catalog = @import("metacodes-internal").api.catalog.Catalog.init(app.allocator);
         catalog.loadFromModelsListJson(sign_in.models_json) catch |err| {
             @import("metacodes-internal").util.log.debug("catalog", "sign-in /v1/models unusable: {s}", .{@errorName(err)});
@@ -2138,11 +2140,11 @@ pub const App = struct {
         errdefer app.installOAuthSession(previous_oauth_session, previous_oauth_provider);
 
         try host.ingestMetask(gateway, sign_in.models_json, .messages_and_chat);
-        const offer = for (host.kernel.catalogSnapshot().items()) |*candidate| {
-            if (candidate.provider_id.eqlText("metask") and
-                std.mem.eql(u8, candidate.request_model_id, sign_in.model) and
-                std.mem.eql(u8, candidate.protocol, "anthropic_messages") and
-                std.mem.eql(u8, candidate.endpoint_ref, messages_url)) break candidate;
+        const snapshot = host.kernel.catalogSnapshot();
+        const offer = for (snapshot.items()) |*candidate| {
+            if (isMetaskSessionOffer(candidate, sign_in.model, "anthropic_messages", messages_url)) break candidate;
+        } else for (snapshot.items()) |*candidate| {
+            if (isMetaskSessionOffer(candidate, sign_in.model, "openai_chat", chat_url)) break candidate;
         } else return error.OfferUnavailable;
         const committed = try app.commitModelSelection(.{
             .offer_id = offer.offer_id,
@@ -2175,6 +2177,13 @@ pub const App = struct {
         if (sign_in.effort) |effort| app.setReasoningEffort(effort) catch |err| {
             @import("metacodes-internal").util.log.warn("provider", "reasoning effort {s} not applied: {s}", .{ effort.name(), @errorName(err) });
         };
+    }
+
+    fn isMetaskSessionOffer(candidate: anytype, model: []const u8, protocol: []const u8, endpoint: []const u8) bool {
+        return candidate.provider_id.eqlText("metask") and
+            std.mem.eql(u8, candidate.request_model_id, model) and
+            std.mem.eql(u8, candidate.protocol, protocol) and
+            std.mem.eql(u8, candidate.endpoint_ref, endpoint);
     }
 
     pub fn adoptMetaskSignIn(app: *App, sign_in: MetaskSession, default_forgotten: bool) !void {

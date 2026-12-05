@@ -2985,8 +2985,9 @@ the provider and stored. Input in any other state is `INVALID_STATE`.
 
 A provider's sign-in stores its own result. A Metask sign-in stores nothing
 until `complete_login` names the model and reasoning level: a model
-`models_json` lists as served on `/v1/messages` and a level that model offers,
-anything else being `INVALID_ARGUMENT` with the sign-in still waiting. A
+`models_json` lists as served on `/v1/messages` or on `/v1/chat/completions`
+and a level that model offers, anything else being `INVALID_ARGUMENT` with the
+sign-in still waiting. A
 sign-in cancelled while it waits is `cancelled` and stores nothing. It stores the session and the choice, forgets a stored `/model`
 default (`default_unreadable` says the stored default could not be read,
 rather than cleared), and revokes the Metask session it replaced, reporting the outcome as

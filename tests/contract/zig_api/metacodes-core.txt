@@ -8846,6 +8846,12 @@ metacodes-core.provider_metask_catalog.Model.messages: offer.Tri = .unknown
 metacodes-core.provider_metask_catalog.Model.chat_completions: offer.Tri = .unknown
 metacodes-core.provider_metask_catalog.Model.efforts: []const []const u8 = &.{}
 metacodes-core.provider_metask_catalog.Model.thinking_off_or_on: bool = false
+metacodes-core.provider_metask_catalog.Wires: struct
+metacodes-core.provider_metask_catalog.Wires.messages: bool
+metacodes-core.provider_metask_catalog.Wires.chat: bool
+metacodes-core.provider_metask_catalog.Wires.any: fn any(self: Wires) bool
+metacodes-core.provider_metask_catalog.Wires.chatOnly: fn chatOnly(self: Wires) bool
+metacodes-core.provider_metask_catalog.servedWires: fn servedWires(model: Model) Wires
 metacodes-core.provider_metask_catalog.Catalog: struct
 metacodes-core.provider_metask_catalog.Catalog.arena: std.heap.ArenaAllocator
 metacodes-core.provider_metask_catalog.Catalog.models: std.ArrayList(Model)

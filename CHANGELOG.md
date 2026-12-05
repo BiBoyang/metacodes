@@ -570,6 +570,19 @@ status, compatibility boundaries, and entry points are defined by
   for the three drops the id column first, then lists each provider as
   `Name · way`, so the way of signing in stays on screen.
 
+- **The first sign-in lists every model `/model` lists.** `/login` and
+  `metacodes login` offered only the models the gateway serves on
+  `/v1/messages`, so an account whose list has models served on Chat
+  Completions was offered fewer than `/model` shows (5 against 11 on the
+  gateway's list of 2026-12-01). They now list a model served on either route;
+  one served on neither, such as an image or video model, is still left out.
+  A Chat Completions model chosen there moves the session onto that route at
+  once, and the next start stays on it: `metacodes login` now keeps the
+  gateway's model list on this machine, as `/login` already did, and a start
+  whose stored login model that list shows as served only on Chat Completions
+  runs on that route instead of sending it to `/v1/messages`. The AgentCore
+  `models` list and `complete_login` follow the same rule.
+
 - **The SessionHost cron ordering tests no longer depend on thread timing.**
   The #445 and #493 tests check that a due cron prompt waits for work queued
   behind the current Run. They queued that work with a second call right

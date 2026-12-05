@@ -445,13 +445,16 @@ pub fn start(init: std.process.Init, leading_state_dir: LeadingStateDir, fronten
         std.debug.print("{s}", .{unchosenDirectoryError(allocator, &preset_facts)});
         std.process.exit(2);
     }
+    var login_model_applied = false;
     if (metask_session_sign_in) {
         config.provider_profile = "metask";
         // The model and reasoning level the sign-in chose (`auth.json`): the
         // route below is resolved for that model, and decides it from there.
+        const model_was_named = config.model_explicit;
         applyStoredLoginSelection(allocator, &config) catch |err| {
             log.debug("auth", "stored model selection unavailable: {s}", .{@errorName(err)});
         };
+        login_model_applied = config.model_explicit and !model_was_named;
     }
     const requested_base_url = config.base_url;
     const infer_metask_gateway = requested_base_url == null and !metask_legacy_requested;
@@ -463,7 +466,9 @@ pub fn start(init: std.process.Init, leading_state_dir: LeadingStateDir, fronten
     // takes the browser sign-in's key (`browserSignInKey`).
     var stored_default_applied = false;
     if (config.provider_profile) |profile_name| {
-        applyProviderRoute(&config, allocator, profile_name);
+        if (!(login_model_applied and infer_metask_gateway and applyKeptChatRoute(&config, allocator))) {
+            applyProviderRoute(&config, allocator, profile_name);
+        }
     } else if (config.provider_offer != null) {
         // An offer id names its own provider; requiring `--provider` beside it
         // would make a copied offer id unusable on its own.
@@ -2475,6 +2480,94 @@ fn maybePrepareTeamwork(init: std.process.Init, arena: std.mem.Allocator, leadin
     if (@import("metacodes-internal").platform.fs.chdir(workspace_z) != 0) return error.WorkingDirectoryUnavailable;
     host_config.* = options.host_config;
     return prepared;
+}
+
+fn applyKeptChatRoute(config: *types.Config, allocator: std.mem.Allocator) bool {
+    const metask_catalog = @import("metacodes-internal").provider.metask_catalog;
+    const gateway = config.base_url orelse return false;
+    const models_url = metask_session_list.modelsUrl(allocator, gateway) catch return false;
+    const listing = metask_session_list.kept(allocator, config.state_root, models_url) orelse return false;
+    var parsed = metask_catalog.parseModels(allocator, listing) catch return false;
+    defer parsed.deinit();
+    const chat_only = for (parsed.models.items) |model| {
+        if (std.mem.eql(u8, model.id, config.model)) break metask_catalog.servedWires(model).chatOnly();
+    } else false;
+    if (!chat_only) return false;
+    const host = buildProviderHost(allocator) orelse return false;
+    defer host.destroy();
+    host.ingestMetask(gateway, listing, .messages_and_chat) catch return false;
+    const outcome = provider_startup.resolve(allocator, &host.registry, .{ .provider = "metask", .model = config.model }) catch return false;
+    if (outcome == .failure) return false;
+    applyStartupOutcome(config, allocator, outcome);
+    return true;
+}
+
+const kept_gateway_listing =
+    \\{"object":"list","data":[
+    \\ {"id":"glm-5.3","capabilities":{"endpoints":{"messages":{"supported":true},"chat_completions":{"supported":true}}}},
+    \\ {"id":"qwen3.8-max","capabilities":{"endpoints":{"messages":{"supported":false},"chat_completions":{"supported":true}}}},
+    \\ {"id":"seedance-2.0","capabilities":{"endpoints":{"messages":{"supported":false},"videos":{"supported":true}}}}
+    \\]}
+;
+
+test "a login model the gateway serves only on Chat Completions starts on that route, from the list the sign-in kept" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try a.dupe(u8, root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)]);
+    const state_root = @import("metacodes-internal").util.state_root;
+    state_root.resetForTest();
+    defer state_root.resetForTest();
+    try state_root.setFlagOverride(root);
+    const gateway = "https://gateway.test";
+    metask_session_list.keepListing(a, root, gateway, kept_gateway_listing);
+
+    var config: types.Config = .{
+        .state_root = root,
+        .base_url = gateway,
+        .model = "qwen3.8-max",
+        .model_explicit = true,
+        .provider_profile = "metask",
+    };
+    try std.testing.expect(applyKeptChatRoute(&config, a));
+    try std.testing.expectEqual(types.ProviderKind.openai, config.provider_kind);
+    try std.testing.expectEqual(types.OpenAIProtocol.chat_completions, config.openai_protocol);
+    try std.testing.expectEqualStrings("https://gateway.test/v1/chat/completions", config.base_url orelse return error.NoRoute);
+    try std.testing.expectEqualStrings("qwen3.8-max", config.model);
+    try std.testing.expectEqualStrings("metask", config.resolved_provider_id orelse return error.NoRoute);
+    try std.testing.expect(config.selected_offer_id != null);
+}
+
+test "a login model on both wires, one the list lacks, one nothing serves and a list that was never kept leave the route as it was" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const root = try a.dupe(u8, root_buf[0..try tmp.dir.realPath(std.testing.io, &root_buf)]);
+    const state_root = @import("metacodes-internal").util.state_root;
+    state_root.resetForTest();
+    defer state_root.resetForTest();
+    try state_root.setFlagOverride(root);
+    const gateway = "https://gateway.test";
+
+    var never_kept: types.Config = .{ .state_root = root, .base_url = gateway, .model = "qwen3.8-max", .model_explicit = true, .provider_profile = "metask" };
+    try std.testing.expect(!applyKeptChatRoute(&never_kept, a));
+    try std.testing.expectEqualStrings(gateway, never_kept.base_url.?);
+
+    metask_session_list.keepListing(a, root, gateway, kept_gateway_listing);
+    for ([_][]const u8{ "glm-5.3", "not-in-the-list", "seedance-2.0" }) |model| {
+        var config: types.Config = .{ .state_root = root, .base_url = gateway, .model = model, .model_explicit = true, .provider_profile = "metask" };
+        try std.testing.expect(!applyKeptChatRoute(&config, a));
+        try std.testing.expectEqual(types.ProviderKind.anthropic, config.provider_kind);
+        try std.testing.expectEqualStrings(gateway, config.base_url.?);
+        try std.testing.expectEqualStrings(model, config.model);
+        try std.testing.expect(config.selected_offer_id == null);
+    }
 }
 
 fn applyStoredLoginSelection(allocator: std.mem.Allocator, config: *types.Config) !void {
